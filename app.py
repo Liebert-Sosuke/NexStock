@@ -3,13 +3,14 @@
 Nexstock - Flask Web Application
 Retail Product Demand Estimation & Stockout Risk Analysis
 """
+import os
 import io
 from datetime import datetime
 import numpy as np
 import pandas as pd
 from flask import Flask, render_template, request, jsonify, send_file
 
-import stocksense as S
+import nexstock as S
 
 app = Flask(__name__)
 app.config["SECRET_KEY"] = "nexstock-production-secret-2026"
@@ -17,6 +18,7 @@ app.config["TEMPLATES_AUTO_RELOAD"] = True
 app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0
 
 
+# Prevent browser caching so every API response and UI refresh gets live data
 @app.after_request
 def add_no_cache_headers(response):
     response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
@@ -24,7 +26,7 @@ def add_no_cache_headers(response):
     response.headers["Expires"] = "0"
     return response
 
-# Global in-memory cache
+# Global in-memory cache (base = ML output computed once; master = current rules + DB overrides)
 APP_STATE = {
     "cfg": dict(S.CFG),
     "base": None,
@@ -70,6 +72,7 @@ def compute_projected_margin_saved(master, cost_ratio=0.60):
     return round(float((salvage_value + clearance_margin).sum()), 2)
 
 
+# Compute summary counts and Financial Exposure KPIs (£) for the Dashboard cards
 def compute_kpis(master, cost_ratio=None):
     if cost_ratio is None:
         cost_ratio = float(APP_STATE["cfg"].get("cost_ratio", 0.60))
@@ -120,6 +123,7 @@ def compute_kpis(master, cost_ratio=None):
     }
 
 
+# Build small breakdown tables (by risk, demand class, and region) for Buffer & Reorders tab
 def compute_overview(master):
     ov = S.reorder_overview(master)
     # Convert breakdown tables to clean dicts
@@ -157,7 +161,13 @@ def init_engine():
         except Exception as e:
             print("[Startup] MySQL settings notice:", e)
 
-        APP_STATE["base"] = S.compute_base(APP_STATE["cfg"], verbose=True)
+        web_base_path = os.path.join(APP_STATE["cfg"].get("model_dir", "models"), "nexstock_web_base.pkl")
+        if os.environ.get("NEXSTOCK_RETRAIN") != "1" and os.path.exists(web_base_path):
+            print(f"[Startup] Loading precomputed ML cache ({web_base_path})...")
+            APP_STATE["base"] = S.load_web_base(web_base_path)
+        else:
+            APP_STATE["base"] = S.compute_base(APP_STATE["cfg"], verbose=True)
+            S.save_web_base(APP_STATE["base"], web_base_path)
         APP_STATE["master"] = S.build_master(APP_STATE["base"], APP_STATE["cfg"], demo_expiry=False)
         APP_STATE["last_updated"] = datetime.now().isoformat(timespec="seconds")
         print(f"[Startup] Engine ready! Master rows: {len(APP_STATE['master'])}")
@@ -175,11 +185,19 @@ def init_engine():
 # ROUTES
 # =============================================================================
 
+# Lightweight cloud health probe for Render / load balancers
+@app.route("/healthz", methods=["GET"])
+def healthz():
+    return jsonify({"status": "ok"}), 200
+
+
+# Main web page: serves the single-page frontend template (templates/index.html)
 @app.route("/")
 def index():
     return render_template("index.html")
 
 
+# Initial state loader: called on page load (fetchState) to fetch catalog, KPIs, settings, POs, and trash
 @app.route("/api/state", methods=["GET"])
 def get_state():
     init_engine()
@@ -225,6 +243,7 @@ def get_state():
     })
 
 
+# Product 26-week sales history: called when opening the Product Details side drawer
 @app.route("/api/history/<stock_code>", methods=["GET"])
 def get_history(stock_code):
     init_engine()
@@ -248,6 +267,7 @@ def get_history(stock_code):
     return jsonify({"success": True, "stock_code": stock_code, "history": data})
 
 
+# Overall weekly demand trend: powers the Dashboard line chart (excludes trashed SKUs)
 @app.route("/api/weekly_trend", methods=["GET"])
 def get_weekly_trend():
     init_engine()
@@ -275,6 +295,7 @@ def get_weekly_trend():
     return jsonify({"success": True, "region": region or "All", "trend": data})
 
 
+# Settings updater: called by Safety Level (90/95/99%) and Delivery Days slider to recalculate buffers
 @app.route("/api/settings", methods=["POST"])
 def update_settings():
     init_engine()
@@ -331,6 +352,7 @@ def update_settings():
     })
 
 
+# Product editor: saves stock, lead time, name, price, or expiry overrides to MySQL/SQLite and refreshes master
 @app.route("/api/product/edit", methods=["POST"])
 def edit_product():
     init_engine()
@@ -403,6 +425,7 @@ def edit_product():
     })
 
 
+# Soft delete: moves a product into Trash Bin (with restore snapshot) and removes it from active totals
 @app.route("/api/product/<stock_code>", methods=["DELETE"])
 def delete_product(stock_code):
     try:
@@ -436,6 +459,7 @@ def delete_product(stock_code):
         return jsonify({"success": False, "error": str(e)}), 500
 
 
+# Trash Bin list: returns all soft-deleted items for the Trash modal
 @app.route("/api/trash", methods=["GET"])
 def list_trash():
     try:
@@ -445,6 +469,7 @@ def list_trash():
         return jsonify({"success": False, "error": str(e)}), 500
 
 
+# Restore from Trash Bin: brings back saved overrides, sales history, and POs into the active catalog
 @app.route("/api/trash/restore/<stock_code>", methods=["POST"])
 def restore_trashed_product(stock_code):
     try:
@@ -479,6 +504,7 @@ def restore_trashed_product(stock_code):
         return jsonify({"success": False, "error": str(e)}), 500
 
 
+# Permanent delete (single item): purges a product from Trash Bin and keeps dataset SKUs excluded
 @app.route("/api/trash/<stock_code>", methods=["DELETE"])
 def permanent_delete_trashed_product(stock_code):
     try:
@@ -503,6 +529,7 @@ def permanent_delete_trashed_product(stock_code):
         return jsonify({"success": False, "error": str(e)}), 500
 
 
+# Empty Trash Bin: permanently deletes all items currently in the Trash Bin
 @app.route("/api/trash/empty", methods=["POST"])
 def empty_trash_bin():
     try:
@@ -525,6 +552,7 @@ def empty_trash_bin():
         return jsonify({"success": False, "error": str(e)}), 500
 
 
+# Database health indicator: checks MySQL connection & row counts for the topbar DB pill
 @app.route("/api/database/status", methods=["GET"])
 def get_database_status():
     try:
@@ -535,6 +563,7 @@ def get_database_status():
         return jsonify({"success": False, "error": str(e)}), 500
 
 
+# Place Purchase Order: records an 'Ordered' PO with custom quantity and expected arrival date
 @app.route("/api/po/order", methods=["POST"])
 def mark_po_ordered():
     try:
@@ -600,6 +629,7 @@ def mark_po_ordered():
         return jsonify({"success": False, "error": str(e)}), 500
 
 
+# Receive Purchase Order: marks PO 'Received', adds ordered units to stock, and recalculates risk
 @app.route("/api/po/receive", methods=["POST"])
 def mark_po_received():
     try:
@@ -675,6 +705,7 @@ def mark_po_received():
         return jsonify({"success": False, "error": str(e)}), 500
 
 
+# Cancel Purchase Order: marks an open PO as 'Cancelled'
 @app.route("/api/po/cancel", methods=["POST"])
 def cancel_po():
     try:
@@ -707,6 +738,7 @@ def cancel_po():
         return jsonify({"success": False, "error": str(e)}), 500
 
 
+# CSV Export: downloads all items needing a reorder (optionally filtered by region)
 @app.route("/api/export/reorders", methods=["GET"])
 def export_reorders():
     init_engine()
@@ -757,7 +789,8 @@ def export_reorders():
 
 if __name__ == "__main__":
     init_engine()
+    port = int(os.environ.get("PORT", 5000))
     print("\n" + "=" * 60)
-    print(" Nexstock Web App Running at http://localhost:5000")
+    print(f" Nexstock Web App Running at http://localhost:{port}")
     print("=" * 60 + "\n")
-    app.run(host="0.0.0.0", port=5000, debug=False)
+    app.run(host="0.0.0.0", port=port, debug=False)

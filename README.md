@@ -147,7 +147,7 @@ Always show real, uninflated accuracy metrics produced by the ML engine:
 
 ## ⚡ Architecture & Step 0 Refactor
 
-To provide instantaneous frontend responsiveness, `stocksense.py` was refactored into two distinct stages:
+To provide instantaneous frontend responsiveness, `nexstock.py` was refactored into two distinct stages:
 
 ```
 +-------------------------------------------------------------+
@@ -174,7 +174,7 @@ To provide instantaneous frontend responsiveness, `stocksense.py` was refactored
 ### Automated Verification Tests
 Run the test suites from the project root:
 ```bash
-python test_stocksense.py        # 12 core tests: causality, inventory rules, no leakage
+python test_nexstock.py          # 12 core tests: causality, inventory rules, no leakage
 python tests/test_refactor.py    # Refactor tests: verify identical outputs between stages
 python tests/test_server.py      # Flask REST API endpoints test suite
 python tests/test_mysql_crud.py  # Full MySQL CRUD operations test suite
@@ -208,8 +208,8 @@ The dedicated `storage/` directory contains:
 ```
 Project/
 ├── app.py                      # Flask web server & REST API
-├── stocksense.py               # Core ML forecaster & inventory engine
-├── test_stocksense.py          # Original 12 validation checks
+├── nexstock.py                 # Core ML forecaster & inventory engine
+├── test_nexstock.py            # Original 12 validation checks
 ├── requirements.txt            # Python package requirements
 ├── Online_Retail.xlsx          # Source retail dataset
 ├── Online_Retail.xlsx.cache.pkl # Cached dataset for fast startup
