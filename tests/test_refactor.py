@@ -1,5 +1,5 @@
 """
-test_refactor.py - Tests proving refactored stocksense.py works identically.
+test_refactor.py - Tests proving refactored nexstock.py works identically.
 Checks:
   1. compute_base + build_master matches run_pipeline output
   2. outputs/weekly_history.csv exists and matches base["hist"]
@@ -12,11 +12,11 @@ import pandas as pd
 
 # Add parent directory to path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
-import stocksense as S
+import nexstock as S
 
 
 def main():
-    print("Testing refactored stocksense.py...")
+    print("Testing refactored nexstock.py...")
     cfg = dict(S.CFG)
     
     # 1. Test compute_base

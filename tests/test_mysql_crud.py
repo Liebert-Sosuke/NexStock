@@ -7,7 +7,7 @@ import sys
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 import storage.db as db
-import stocksense as S
+import nexstock as S
 
 
 def main():
