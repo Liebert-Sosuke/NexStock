@@ -4,7 +4,9 @@ Provides full Create, Read, Update, Delete operations on MySQL Server 8.0
 with persistence and SQL dump export.
 """
 import os
+import ssl
 import json
+from urllib.parse import urlparse, parse_qs
 from datetime import datetime, date, timedelta
 import pymysql
 import pymysql.cursors
@@ -16,7 +18,32 @@ SCHEMA_PATH = os.path.join(os.path.dirname(__file__), "schema.sql")
 BACKUP_PATH = os.path.join(os.path.dirname(__file__), "backup.sql")
 
 
+# Load MySQL credentials from env vars (cloud MySQL) or storage/db_config.json (local)
 def load_config():
+    db_url = os.environ.get("MYSQL_URL") or os.environ.get("DATABASE_URL")
+    if db_url and db_url.startswith("mysql"):
+        parsed = urlparse(db_url)
+        qs = parse_qs(parsed.query)
+        ssl_q = (qs.get("ssl", [""])[0] or qs.get("ssl-mode", [""])[0]).lower()
+        return {
+            "host": parsed.hostname or "localhost",
+            "port": int(parsed.port or 3306),
+            "user": parsed.username or "root",
+            "password": parsed.password or "",
+            "database": (parsed.path or "/nexstock").lstrip("/") or "nexstock",
+            "ssl": ssl_q in ("1", "true", "yes", "required", "verify_ca", "verify_identity"),
+        }
+
+    if os.environ.get("MYSQL_HOST"):
+        return {
+            "host": os.environ.get("MYSQL_HOST", "localhost"),
+            "port": int(os.environ.get("MYSQL_PORT", "3306")),
+            "user": os.environ.get("MYSQL_USER", "root"),
+            "password": os.environ.get("MYSQL_PASSWORD", ""),
+            "database": os.environ.get("MYSQL_DATABASE", "nexstock"),
+            "ssl": os.environ.get("MYSQL_SSL", "").lower() in ("1", "true", "yes", "required"),
+        }
+
     if os.path.exists(CONFIG_PATH):
         with open(CONFIG_PATH, "r") as f:
             return json.load(f)
@@ -29,6 +56,7 @@ def load_config():
     }
 
 
+# Open an autocommit PyMySQL connection using DictCursor (rows returned as dicts)
 def get_connection(use_database=True):
     cfg = load_config()
     kwargs = {
@@ -39,22 +67,30 @@ def get_connection(use_database=True):
         "charset": "utf8mb4",
         "cursorclass": pymysql.cursors.DictCursor,
         "autocommit": True,
+        "connect_timeout": int(cfg.get("connect_timeout", 5)),
     }
+    if cfg.get("ssl"):
+        ca_path = os.environ.get("MYSQL_SSL_CA")
+        kwargs["ssl"] = {"ca": ca_path} if ca_path else ssl.create_default_context()
     if use_database:
         kwargs["database"] = cfg.get("database", "nexstock")
     return pymysql.connect(**kwargs)
 
 
+# Create the MySQL database, execute storage/schema.sql tables, and ensure normalized Trash tables exist
 def init_db():
     """Create database and tables from schema.sql."""
     cfg = load_config()
     db_name = cfg.get("database", "nexstock")
 
-    # Connect to MySQL server without choosing database first
-    conn = get_connection(use_database=False)
-    with conn.cursor() as cur:
-        cur.execute(f"CREATE DATABASE IF NOT EXISTS `{db_name}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;")
-    conn.close()
+    # Connect to MySQL server without choosing database first (skip gracefully on managed DBs without CREATE DATABASE privilege)
+    try:
+        conn = get_connection(use_database=False)
+        with conn.cursor() as cur:
+            cur.execute(f"CREATE DATABASE IF NOT EXISTS `{db_name}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;")
+        conn.close()
+    except Exception:
+        pass
 
     # Now connect directly to the database and run schema statements
     conn = get_connection(use_database=True)
@@ -449,6 +485,7 @@ ORDER BY deleted_at DESC, stock_code ASC;
 """
 
 
+# Inspect or migrate trash_bin + trash_snapshots tables and refresh compact trash_view
 def _ensure_trash_tables(cur):
     """Ensure normalized trash_bin + trash_snapshots + compact trash_view exist, migrating legacy inline JSON columns."""
     cur.execute(_TRASH_TABLE_SQL)
@@ -825,6 +862,7 @@ def _serialize_po_row(row):
     }
 
 
+# Read open ('Ordered') purchase orders sorted by earliest expected arrival
 def read_active_purchase_orders():
     """[READ] Get all currently open ('Ordered') purchase orders."""
     conn = get_connection()
@@ -978,48 +1016,57 @@ def seed_from_engine(master_df):
     deleted_codes = read_deleted_codes()
 
     if not master_df.empty:
-        # Extract unique products
+        # Extract unique products and batch insert so remote Cloud MySQL seeding takes <1s
         prods = master_df.groupby("stock_code").first().reset_index()
         today = date.today().isoformat()
+        prod_rows = []
+        for _, r in prods.iterrows():
+            code = str(r["stock_code"]).strip()
+            if code in deleted_codes:
+                continue
+            desc = _clean_name(r.get("description")) or "UNKNOWN"
+            prod_rows.append((
+                code,
+                desc,
+                float(r["unit_price"]),
+                r["product_type"],
+                r.get("shelf_life_days") if pd.notna(r.get("shelf_life_days")) else None,
+                today if r["product_type"] == "Perishable" else None,
+                r.get("source", "dataset"),
+                today
+            ))
+
+        inv_rows = []
+        for _, r in master_df.iterrows():
+            code = str(r["stock_code"]).strip()
+            if code in deleted_codes:
+                continue
+            inv_rows.append((
+                code,
+                r["region"],
+                float(r["current_stock"]),
+                int(r["lead_time_days"]),
+                r.get("stock_source", "simulated")
+            ))
+
         with conn.cursor() as cur:
-            for _, r in prods.iterrows():
-                code = str(r["stock_code"]).strip()
-                if code in deleted_codes:
-                    continue
-                desc = _clean_name(r.get("description")) or "UNKNOWN"
-                cur.execute("""
+            if prod_rows:
+                cur.executemany("""
                     INSERT IGNORE INTO products(stock_code, name, unit_price, product_type, shelf_life_days,
                                         expiry_entered_on, source, is_deleted, date_added)
                     VALUES (%s, %s, %s, %s, %s, %s, %s, 0, %s)
-                """, (
-                    code,
-                    desc,
-                    float(r["unit_price"]),
-                    r["product_type"],
-                    r.get("shelf_life_days") if pd.notna(r.get("shelf_life_days")) else None,
-                    today if r["product_type"] == "Perishable" else None,
-                    r.get("source", "dataset"),
-                    today
-                ))
-
-            # Populate any missing regional inventory rows
-            for _, r in master_df.iterrows():
-                code = str(r["stock_code"]).strip()
-                if code in deleted_codes:
-                    continue
-                cur.execute("""
+                """, prod_rows)
+            if inv_rows:
+                cur.executemany("""
                     INSERT IGNORE INTO inventory(stock_code, region, current_stock, lead_time_days, stock_source)
                     VALUES (%s, %s, %s, %s, %s)
-                """, (
-                    code,
-                    r["region"],
-                    float(r["current_stock"]),
-                    int(r["lead_time_days"]),
-                    r.get("stock_source", "simulated")
-                ))
+                """, inv_rows)
     conn.close()
     sync_master_records(master_df)
-    export_backup_sql()
+    try:
+        export_backup_sql()
+    except Exception:
+        pass
 
 
 def export_backup_sql():

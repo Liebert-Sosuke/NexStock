@@ -1,6 +1,17 @@
 -- =============================================================================
 -- Nexstock Database Schema (MySQL 8.0)
 -- Retail Product Demand Estimation and Stockout Risk Analysis
+-- Tables map:
+--   1. products         -> Catalog overrides, names, prices, perishable expiry
+--   2. inventory        -> Per-region stock on hand & delivery lead time
+--   3. weekly_sales     -> Past weekly sales for user-added items
+--   4. master_records   -> Latest synced ML forecast + risk + discount outputs
+--   5. deleted_products -> Excluded SKUs so deleted dataset items never return
+--   6. settings         -> Persisted UI sliders (service level, lead time)
+--   7. purchase_orders  -> Active, received, and cancelled PO tracking
+--   8. trash_bin        -> Clean summary table of soft-deleted products
+--   9. trash_snapshots  -> Separated JSON restore payloads (cascade deleted)
+--  10. trash_view       -> Compact SQL view for narrow CLI terminals
 -- =============================================================================
 
 CREATE DATABASE IF NOT EXISTS nexstock
