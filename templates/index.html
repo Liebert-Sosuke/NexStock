@@ -12,6 +12,13 @@
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 </head>
 <body>
+  <!-- SPA Layout Overview (driven by static/app.js):
+       1. Topbar + Region Filter Bar (filters all 4 tabs simultaneously)
+       2. Tab 1: Dashboard (KPIs, Financial Exposure £, Charts, 25-row Paginated Catalog)
+       3. Tab 2: Buffer & Reorders (Safety/Lead-time controls, Top 100 Urgent POs, CSV export)
+       4. Tab 3: Discounts (Slow-moving & expiry clearance markdowns)
+       5. Tab 4: Expiry (Perishable shelf-life & wastage tracker)
+       6. Slide-out Product Drawer + 3 Modals (Edit Product, Place PO, Trash Bin) -->
 
   <!-- =========================================================================
        TOP NAVIGATION BAR
@@ -105,7 +112,7 @@
   <main class="main-container">
 
     <!-- =======================================================================
-         TAB 1: DASHBOARD
+         TAB 1: DASHBOARD (rendered by renderDashboard(), charts by Chart.js)
          ======================================================================= -->
     <section class="tab-content active" id="tab-dashboard">
       <!-- Top Action Bar -->
@@ -343,7 +350,7 @@
     </section>
 
     <!-- =======================================================================
-         TAB 2: BUFFER & REORDERS
+         TAB 2: BUFFER & REORDERS (rendered by renderReordersTab(), settings via POST /api/settings)
          ======================================================================= -->
     <section class="tab-content" id="tab-reorders">
       <div class="dashboard-header">
@@ -520,7 +527,7 @@
     </section>
 
     <!-- =======================================================================
-         TAB 3: DISCOUNTS
+         TAB 3: DISCOUNTS (rendered by renderDiscountsTab())
          ======================================================================= -->
     <section class="tab-content" id="tab-discounts">
       <div class="dashboard-header">
@@ -576,7 +583,7 @@
     </section>
 
     <!-- =======================================================================
-         TAB 4: EXPIRY
+         TAB 4: EXPIRY (rendered by renderExpiryTab())
          ======================================================================= -->
     <section class="tab-content" id="tab-expiry">
       <div class="dashboard-header">
@@ -633,7 +640,7 @@
   </main>
 
   <!-- =========================================================================
-       SLIDE-OUT SIDE PANEL (PRODUCT DRAWER)
+       SLIDE-OUT SIDE PANEL (controlled by openSideDrawer() & /api/history)
        ========================================================================= -->
   <aside class="side-drawer" id="productDrawer" aria-hidden="true">
     <div class="drawer-header">
@@ -800,7 +807,7 @@
   <div class="drawer-backdrop" id="drawerBackdrop"></div>
 
   <!-- =========================================================================
-       MODAL: EDIT PRODUCT
+       MODAL: EDIT PRODUCT (submitted via POST /api/product/edit or deleted via Trash Bin)
        ========================================================================= -->
   <div class="modal" id="modalEditProduct" aria-hidden="true">
     <div class="modal-dialog modal-edit-dialog">
@@ -863,7 +870,7 @@
   </div>
 
   <!-- =========================================================================
-       MODAL: PLACE PURCHASE ORDER (CUSTOM QUANTITY)
+       MODAL: PLACE PURCHASE ORDER (submitted via POST /api/po/order)
        ========================================================================= -->
   <div class="modal" id="modalPlaceOrder" aria-hidden="true">
     <div class="modal-dialog">
@@ -923,7 +930,7 @@
   </div>
 
   <!-- =========================================================================
-       MODAL: TRASH BIN
+       MODAL: TRASH BIN (rendered by renderTrashBin(), endpoints /api/trash/*)
        ========================================================================= -->
   <div class="modal" id="modalTrashBin" aria-hidden="true">
     <div class="modal-dialog modal-trash-dialog">
