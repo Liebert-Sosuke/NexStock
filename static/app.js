@@ -1,6 +1,16 @@
 /**
  * Nexstock - Frontend Single Page Application
  * Retail Product Demand Estimation & Stockout Risk Analysis
+ *
+ * File Map:
+ *  - state & dom         : Global catalog state + cached HTML elements
+ *  - fetchState / API    : JSON REST calls to Flask backend (/api/*)
+ *  - Filter & Scale      : Region/Demand/Risk/Search/Sort + Demand Days horizon math
+ *  - Financial Exposure  : Live £ KPI calculation per selected region
+ *  - Trash Bin & POs     : Soft-delete/restore + Purchase Order Order/Receive/Cancel
+ *  - Tab Renderers       : Dashboard, Buffer & Reorders (Top 100), Discounts, Expiry
+ *  - Charts & Drawer     : Chart.js plots + slide-out Product Details & cross-region tips
+ *  - Event Listeners     : Click, debounced input, modal submit, theme & tooltip setup
  */
 
 // Global Application State
@@ -208,6 +218,7 @@ function setUpdating(isUpdating, message = "Updating...") {
   }
 }
 
+// Open the Edit Product modal and pre-fill fields from the clicked item row
 function openEditModal(item) {
   if (!item) return;
   state.activeItem = item;
@@ -229,6 +240,7 @@ function openEditModal(item) {
   dom.modalEditProduct.setAttribute("aria-hidden", "false");
 }
 
+// Sync Buffer & Reorders UI buttons, lead-time slider, and CSV link with server settings
 function syncSettingsControls() {
   const s = state.settings || {};
   if (s.service_level !== undefined && dom.safetyLevelControl) {
@@ -253,6 +265,7 @@ function syncSettingsControls() {
 // =============================================================================
 // API CALLS
 // =============================================================================
+// Initial data load from GET /api/state: populates state and renders all 4 tabs + charts
 async function fetchState() {
   setUpdating(true, "Loading...");
   try {
@@ -282,6 +295,7 @@ async function fetchState() {
   }
 }
 
+// Fetch 26-week historical demand for the Product Drawer mini sparkline chart
 async function fetchProductHistory(stockCode, region) {
   try {
     const url = `/api/history/${encodeURIComponent(stockCode)}?region=${encodeURIComponent(region || "All")}`;
@@ -297,6 +311,7 @@ async function fetchProductHistory(stockCode, region) {
 // =============================================================================
 // FILTER & SORT ENGINE
 // =============================================================================
+// Pure client-side filtering (Region, Demand, Risk, Search) and sorting for Dashboard table
 function getFilteredRows() {
   let list = getEvaluatedMaster();
 
@@ -378,6 +393,7 @@ function normalizeDemandDays(val, fallback = 7) {
   return Math.min(365, parsed);
 }
 
+// Scale weekly ML forecast linearly to any custom N-day demand horizon (1–365 days)
 function computeDemandForDays(weeklyForecast, days = 7) {
   const f = Math.max(0, Number(weeklyForecast || 0));
   const d = normalizeDemandDays(days, 7);
@@ -520,6 +536,7 @@ function computeOverviewFromRows(rows) {
   return { by_demand_class: byDemandClass, by_region: byRegion };
 }
 
+// Calculate the 5 Financial Exposure KPIs (£ inventory, weekly revenue, risk, wastage, margin saved)
 function computeFinancialExposure(rows) {
   const costRatio = Number((state.settings && state.settings.cost_ratio) || 0.60);
   let totalInventoryValue = 0;
@@ -590,6 +607,7 @@ function computeFinancialExposure(rows) {
 // =============================================================================
 // TRASH BIN RENDERING & ACTIONS
 // =============================================================================
+// Render Trash Bin badge counts, £ impact banner, and table rows with Restore / Delete Forever buttons
 function renderTrashBin() {
   const items = state.trash || [];
   const count = items.length;
@@ -811,6 +829,7 @@ function updatePoCostPreview() {
   if (dom.poRetailValuePreview) dom.poRetailValuePreview.textContent = formatGBP(retailVal);
 }
 
+// Open Place Purchase Order modal with pre-filled suggested units and delivery days
 function openPlaceOrderModal(item) {
   if (!item || !dom.modalPlaceOrder) return;
   activePoModalItem = item;
@@ -847,6 +866,7 @@ function openPlaceOrderModal(item) {
   }, 50);
 }
 
+// Submit Purchase Order to POST /api/po/order and update Active PO state across tables
 async function markPurchaseOrderOrdered(item, btn, customQty = null, customArrivalDays = null) {
   if (!item) return false;
   const qty = customQty !== null ? Math.round(Number(customQty)) : Math.round(item.recommended_order_qty);
@@ -907,6 +927,7 @@ async function markPurchaseOrderOrdered(item, btn, customQty = null, customArriv
   }
 }
 
+// Mark PO received via POST /api/po/receive -> adds stock on hand and refreshes KPIs/tables
 async function markPurchaseOrderReceived(item, btn) {
   if (!item) return;
   const origHtml = btn ? btn.innerHTML : "";
@@ -1007,6 +1028,7 @@ async function cancelPurchaseOrder(item, btn) {
 // =============================================================================
 // TAB 1: DASHBOARD RENDERING
 // =============================================================================
+// Render Tab 1 (Dashboard): summary KPIs, £ exposure cards, and 25-row paginated catalog table
 function renderDashboard() {
   // Update KPI Cards
   const evaluatedMaster = getEvaluatedMaster();
@@ -1214,6 +1236,7 @@ function renderDashboard() {
 // =============================================================================
 // TAB 2: BUFFER & REORDERS RENDERING
 // =============================================================================
+// Render Tab 2 (Buffer & Reorders): KPIs, Top 100 urgency rows (+ all active POs), and summary tables
 function renderReordersTab() {
   const evaluatedMaster = getEvaluatedMaster();
   const filtered = state.selectedRegion === "All" ? evaluatedMaster : evaluatedMaster.filter((r) => r.region === state.selectedRegion);
@@ -1399,6 +1422,7 @@ function renderReordersTab() {
 // =============================================================================
 // TAB 3: DISCOUNTS RENDERING
 // =============================================================================
+// Render Tab 3 (Discounts): slow-moving and expiry-risk markdown clearance recommendations
 function renderDiscountsTab() {
   const evaluatedMaster = getEvaluatedMaster();
   const filtered = state.selectedRegion === "All" ? evaluatedMaster : evaluatedMaster.filter((r) => r.region === state.selectedRegion);
@@ -1464,6 +1488,7 @@ function renderDiscountsTab() {
 // =============================================================================
 // TAB 4: EXPIRY & PERISHABLES RENDERING
 // =============================================================================
+// Render Tab 4 (Expiry): perishable items sorted by at-risk wastage value (£)
 function renderExpiryTab() {
   const evaluatedMaster = getEvaluatedMaster();
   const filtered = state.selectedRegion === "All" ? evaluatedMaster : evaluatedMaster.filter((r) => r.region === state.selectedRegion);
@@ -1533,6 +1558,7 @@ function renderExpiryTab() {
 // =============================================================================
 // CHARTS: DASHBOARD
 // =============================================================================
+// Draw Dashboard weekly demand line chart using Chart.js from /api/weekly_trend
 async function renderWeeklyTrendChart() {
   const ctx = document.getElementById("chartWeeklyTrend");
   if (!ctx) return;
@@ -1595,6 +1621,7 @@ async function renderWeeklyTrendChart() {
   }
 }
 
+// Draw Dashboard High / Medium / Low demand breakdown doughnut chart using Chart.js
 function renderDemandDonutChart() {
   const ctx = document.getElementById("chartDemandDonut");
   if (!ctx) return;
@@ -1759,6 +1786,7 @@ function updateDrawerEvaluationMetrics(rawItem, daysOverride = null) {
   renderDrawerCrossRegion(evaluated);
 }
 
+// Open slide-out Product Details drawer, populate overrides & cross-region tips, and load 26-week chart
 async function openSideDrawer(item) {
   const rawItem = findRawItem(item);
   const isRefreshingSame =
@@ -1817,6 +1845,7 @@ async function openSideDrawer(item) {
   renderDrawerMiniChart(history);
 }
 
+// Compare stock across all regions for the same SKU and suggest inter-region transfers
 function renderDrawerCrossRegion(item) {
   if (!dom.drawerRegionTableBody || !item) return;
 
@@ -1965,6 +1994,7 @@ function renderDrawerMiniChart(history) {
 // =============================================================================
 // EVENT LISTENERS & INITIALIZATION
 // =============================================================================
+// Attach all UI event listeners (tab switches, filters, debounced sliders, drawer/modal forms, theme)
 function setupEventListeners() {
   // Navigation Tabs
   dom.navTabs.forEach((tab) => {
@@ -2494,6 +2524,7 @@ function setupEventListeners() {
 // =============================================================================
 // FLOATING TOOLTIP PORTAL (?)
 // =============================================================================
+// Global viewport-aware tooltip manager for (?) help icons (hover, click-pin, keyboard, scroll)
 function initTooltips() {
   let tooltipEl = document.getElementById("globalTooltip");
   if (!tooltipEl) {
@@ -2722,15 +2753,21 @@ function escapeHtml(str) {
 }
 
 // Database Status Checker
+// Query GET /api/database/status and update the top-right MySQL connection badge
 async function fetchDatabaseStatus() {
   try {
     const res = await fetch("/api/database/status");
     const data = await res.json();
-    if (data.success && data.database && data.database.connected) {
+    const el = document.getElementById("dbStatusLabel");
+    const box = document.getElementById("dbIndicator");
+    if (el && data.success && data.database) {
       const db = data.database;
-      const el = document.getElementById("dbStatusLabel");
-      if (el) {
+      if (db.connected) {
         el.textContent = `MySQL: ${db.database} (${db.products_count} prods)`;
+        if (box) box.title = `Connected to MySQL (${db.host}:${db.port})`;
+      } else {
+        el.textContent = "SQLite: nexstock.db (fallback)";
+        if (box) box.title = "MySQL offline — using local SQLite fallback (nexstock.db)";
       }
     }
   } catch (e) {
